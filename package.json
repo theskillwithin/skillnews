@@ -20,15 +20,15 @@
   "dependencies": {
     "@primate/core": "^0.9.12",
     "@primate/sqlite": "^0.11.0",
-    "irc-colors": "^1.5.0",
+    "irc-colors": "^1.6.1",
     "irc-framework": "^4.14.0",
     "pema": "^0.9.1",
     "rss-feed-emitter": "^3.2.4"
   },
   "devDependencies": {
-    "@types/node": "^25.9.5",
+    "@types/node": "^24.19.4",
     "apekit": "^0.0.58",
-    "eslint": "^10.3.0",
+    "eslint": "^10.16.0",
     "typescript": "^6.0.3"
   },
   "type": "module"
