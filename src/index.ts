@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import p from "pema";
 import RSSFeedEmitter from "rss-feed-emitter";
 import { format } from "./announce.js";
-import config from "./config.js";
+import config, { type Feeds } from "./config.js";
 
 const db = sqlite({ database: "./db.data" });
 
@@ -196,6 +196,12 @@ const init_feeder = async (current: number) => {
     { feed: string; channel: string; items: FeedItem[]; timer?: NodeJS.Timeout }
   >();
 
+  // Links queued or being posted, per channel. An item is only recorded once
+  // its batch is posted, so without this the same link arriving from two
+  // feeds bound for one channel would pass both duplicate checks and be
+  // posted twice.
+  const claimed = new Map<string, Set<string>>();
+
   const flush = async (key: string) => {
     const batch = pending.get(key);
     pending.delete(key);
@@ -203,47 +209,65 @@ const init_feeder = async (current: number) => {
       return;
     }
     const { feed, channel, items } = batch;
-    for (const item of items) {
-      // The connection may have dropped while the batch was gathering or an
-      // insert was awaiting. Leave the rest unrecorded so the next connection
-      // announces them.
+    try {
+      // The connection may have dropped while the batch was gathering. Leave
+      // it unrecorded so the next connection announces it.
       if (feeder !== next) {
         return;
       }
-      await Item.insert({ link: item.link, feed, channel });
-    }
-    if (feeder !== next) {
-      return;
-    }
-    for (const line of format(
-      items.map((item) => ({
-        title: item.title,
-        link: item.link,
-        authors: getAuthors(item),
-      })),
-    )) {
-      bot.say(channel, line);
+      // Post first and record after, with no check in between: a connection
+      // check between inserts could stop with some items recorded but never
+      // posted, and the next connection would then skip them for good.
+      for (const line of format(
+        items.map((item) => ({
+          title: item.title,
+          link: item.link,
+          authors: getAuthors(item),
+        })),
+      )) {
+        bot.say(channel, line);
+      }
+      for (const item of items) {
+        await Item.insert({ link: item.link, feed, channel });
+      }
+    } finally {
+      for (const item of items) {
+        claimed.get(channel)?.delete(item.link);
+      }
     }
   };
 
   const queue = (feed: string, channel: string, item: FeedItem) => {
+    let links = claimed.get(channel);
+    if (links === undefined) {
+      links = new Set();
+      claimed.set(channel, links);
+    }
+    if (links.has(item.link)) {
+      return;
+    }
+    links.add(item.link);
+
     const key = `${feed} ${channel}`;
     let batch = pending.get(key);
     if (batch === undefined) {
       batch = { feed, channel, items: [] };
       pending.set(key, batch);
     }
-    // Two polls of one feed are minutes apart, so the emitter's own per-feed
-    // dedupe is enough; still, never queue the same link twice.
-    if (batch.items.some(({ link }) => link === item.link)) {
-      return;
-    }
     batch.items.push(item);
     clearTimeout(batch.timer);
-    batch.timer = setTimeout(() => void flush(key), 1000);
+    batch.timer = setTimeout(() => {
+      // A failed insert must not take the bot down; the unrecorded items are
+      // announced again on a later connection.
+      flush(key).catch((error: Error) => {
+        console.error(`could not record announced items: ${error.message}`);
+      });
+    }, 1000);
   };
 
-  for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
+  for (const [feed, { url, refresh, skip }] of Object.entries(
+    config.feeds as Feeds,
+  )) {
     next.on(feed, async (item) => {
       // Read before any await, so every item of the first batch is captured
       // as unannounced. That batch may not be the whole backlog, though:
@@ -270,7 +294,7 @@ const init_feeder = async (current: number) => {
         if (found) {
           continue;
         }
-        if (announce) {
+        if (announce && skip?.test(item.title) !== true) {
           // Recorded when the batch is posted, not here.
           queue(feed, channel, item);
         } else {

@@ -10,7 +10,7 @@ export type Announcement = {
 // Node.js posts one release note per release line, so a security release
 // lands as several posts at once: "Node.js 22.24.0 (LTS)", "Node.js 24.24.0
 // (LTS)", ...
-const RELEASE = /^Node\.js (v?\d+\.\d+\.\d+) \(([^)]+)\)$/;
+const RELEASE = /^Node\.js (v?\d+\.\d+\.\d+(?:-[\w.]+)?) \(([^)]+)\)$/;
 
 const single = ({ title, link, authors }: Announcement) =>
   `${c.blue(title)} - ${link} ${authors}`.trimEnd();

@@ -1,7 +1,9 @@
-type Feeds = {
+export type Feeds = {
   [k in string]: {
     url: string;
     refresh: number;
+    // Titles to record without announcing.
+    skip?: RegExp;
   };
 };
 
@@ -24,6 +26,8 @@ const feeds = {
   node: {
     url: "https://nodejs.org/en/feed/blog.xml",
     refresh: 600000,
+    // Alpha builds of the next major, e.g. "Node.js 27.0.0-alpha.1 (Alpha)".
+    skip: /-alpha\b|\(Alpha\)/i,
   },
 } satisfies Feeds;
 
