@@ -1,6 +1,6 @@
 # SkillNews IRC Bot
 
-A specialized IRC bot that monitors RSS feeds from tech websites and announces updates to relevant IRC channels. Currently tracking blogs from Next.js, React, Remix, TypeScript, and Primate.js communities.
+A specialized IRC bot that monitors RSS feeds from tech websites and announces updates to relevant IRC channels. Currently tracking blogs from Next.js, React, Remix, TypeScript, and Primate.js communities, plus the Node.js blog (releases and security advisories).
 
 ## Features
 
