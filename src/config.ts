@@ -21,6 +21,10 @@ const feeds = {
     refresh: 600000,
   },
   vite: { url: "https://vite.dev/blog.rss", refresh: 600000 },
+  node: {
+    url: "https://nodejs.org/en/feed/blog.xml",
+    refresh: 600000,
+  },
 } satisfies Feeds;
 
 type Channels = {
@@ -38,8 +42,9 @@ export default {
       "tailwindcss",
       "babel",
       "reactnative",
+      "node",
     ],
-    "#typescript": ["typescript", "babel", "vite"],
+    "#typescript": ["typescript", "babel", "vite", "node"],
     "#gp": "*",
     "#primate": ["primate"],
   },
