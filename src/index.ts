@@ -136,13 +136,28 @@ const match_channels = (feed: Feed) =>
     .filter(([, feeds]) => feeds === "*" || (feeds as Feed[]).includes(feed))
     .map(([name]) => name);
 
-const init_feeder = () => {
+const init_feeder = async () => {
   // rss-feed-emitter extends EventEmitter at runtime, but its generated
   // typings only declare `emit`, so widen the type to expose `on`.
   const feeder = new RSSFeedEmitter() as RSSFeedEmitter & EventEmitter;
-  Object.entries(config.feeds).forEach(([feed, { url, refresh }]) => {
+  for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
+    // A feed with no stored items is new: record its existing backlog
+    // silently instead of announcing it. This is decided once, up front,
+    // rather than per item - the first poll emits every item at once, and a
+    // per-item check would only stay silent as long as every check happened
+    // to finish before the first insert.
+    let seeded = (await Item.count({ where: { feed } })) > 0;
+
     feeder.on(feed, async (item) => {
-      const preseeded = (await Item.count({ where: { feed } })) > 0;
+      // Read before any await. A poll's items are emitted synchronously in
+      // one batch, so the microtask below flips `seeded` only after the
+      // whole backlog batch has been captured as unannounced.
+      const announce = seeded;
+      if (!seeded) {
+        queueMicrotask(() => {
+          seeded = true;
+        });
+      }
       const channels = match_channels(feed as Feed);
 
       for (const channel of channels) {
@@ -150,7 +165,7 @@ const init_feeder = () => {
           (await Item.count({ where: { link: item.link, channel } })) > 0;
         if (!found) {
           await Item.insert({ link: item.link, feed, channel });
-          if (preseeded) {
+          if (announce) {
             bot.say(
               channel,
               `${c.blue(item.title)} - ${item.link} ${getAuthors(item)}`,
@@ -160,7 +175,7 @@ const init_feeder = () => {
       }
     });
     feeder.add({ url, refresh, eventName: feed });
-  });
+  }
 
   // Silent error handler to prevent crashes
   feeder.on("error", () => {});
@@ -182,7 +197,7 @@ bot.on("registered", async () => {
   // Give the joins a moment to be acknowledged before the first feed poll can
   // try to post into them.
   await sleep(5000);
-  init_feeder();
+  await init_feeder();
 });
 
 // With sasl_disconnect_on_fail the client drops the connection rather than
