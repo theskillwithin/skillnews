@@ -8,6 +8,7 @@ A specialized IRC bot that monitors RSS feeds from tech websites and announces u
 - Posts updates to IRC channels based on configuration
 - Supports mapping specific feeds to specific channels
 - Can handle multiple authors in feed items
+- Posts Node.js releases that come out together (e.g. a security release across every LTS line) as one message
 - Optional IP address hexadecimal encoding for IRC identification
 
 ## Installation

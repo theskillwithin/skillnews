@@ -1,11 +1,11 @@
 import store from "@primate/core/store";
 import sqlite from "@primate/sqlite";
-import c from "irc-colors";
 import IRC from "irc-framework";
 import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import p from "pema";
 import RSSFeedEmitter from "rss-feed-emitter";
+import { format } from "./announce.js";
 import config from "./config.js";
 
 const db = sqlite({ database: "./db.data" });
@@ -64,6 +64,8 @@ type Author = {
 };
 
 type FeedItem = {
+  title: string;
+  link: string;
   "rss:author"?: Author;
 };
 
@@ -185,6 +187,62 @@ const init_feeder = async (current: number) => {
   feeder = next;
   const settling = new Set<string>();
 
+  // New items waiting to be announced, per feed and channel. A poll emits all
+  // of its new items in the same tick, so a short quiet period is enough to
+  // gather the whole poll and post related items (several Node.js releases
+  // published together) as one message.
+  const pending = new Map<
+    string,
+    { feed: string; channel: string; items: FeedItem[]; timer?: NodeJS.Timeout }
+  >();
+
+  const flush = async (key: string) => {
+    const batch = pending.get(key);
+    pending.delete(key);
+    if (batch === undefined) {
+      return;
+    }
+    const { feed, channel, items } = batch;
+    for (const item of items) {
+      // The connection may have dropped while the batch was gathering or an
+      // insert was awaiting. Leave the rest unrecorded so the next connection
+      // announces them.
+      if (feeder !== next) {
+        return;
+      }
+      await Item.insert({ link: item.link, feed, channel });
+    }
+    if (feeder !== next) {
+      return;
+    }
+    for (const line of format(
+      items.map((item) => ({
+        title: item.title,
+        link: item.link,
+        authors: getAuthors(item),
+      })),
+    )) {
+      bot.say(channel, line);
+    }
+  };
+
+  const queue = (feed: string, channel: string, item: FeedItem) => {
+    const key = `${feed} ${channel}`;
+    let batch = pending.get(key);
+    if (batch === undefined) {
+      batch = { feed, channel, items: [] };
+      pending.set(key, batch);
+    }
+    // Two polls of one feed are minutes apart, so the emitter's own per-feed
+    // dedupe is enough; still, never queue the same link twice.
+    if (batch.items.some(({ link }) => link === item.link)) {
+      return;
+    }
+    batch.items.push(item);
+    clearTimeout(batch.timer);
+    batch.timer = setTimeout(() => void flush(key), 1000);
+  };
+
   for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
     next.on(feed, async (item) => {
       // Read before any await, so every item of the first batch is captured
@@ -209,14 +267,14 @@ const init_feeder = async (current: number) => {
         if (feeder !== next) {
           return;
         }
-        if (!found) {
+        if (found) {
+          continue;
+        }
+        if (announce) {
+          // Recorded when the batch is posted, not here.
+          queue(feed, channel, item);
+        } else {
           await Item.insert({ link: item.link, feed, channel });
-          if (announce) {
-            bot.say(
-              channel,
-              `${c.blue(item.title)} - ${item.link} ${getAuthors(item)}`,
-            );
-          }
         }
       }
     });
