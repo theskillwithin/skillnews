@@ -3,12 +3,13 @@
 ## December 2026: Node.js 26
 
 This release upgrades Primate to 0.14 and rss-feed-emitter to 4.0, and
-requires **Node.js 26**. The database is unchanged.
+requires **Node.js 26.8 or newer**. The database is unchanged.
 
-**Do the Node step before pulling.** `@primate/sqlite` 0.15+ calls a
-`node:sqlite` method that only exists from Node 24.22 on. On older Node the
-bot crashes at startup with `this[#statement].close is not a function`, and
-PM2 will restart it straight into the same crash.
+**Do the Node step before pulling.** `@primate/sqlite` 0.15+ calls
+`statement.close()` from `node:sqlite`, which Node 26 only has from 26.8 on.
+On older Node the bot crashes at startup with
+`this[#statement].close is not a function`, and PM2 will restart it straight
+into the same crash.
 
 ### 1. Install Node 26 and point PM2 at it
 
@@ -17,10 +18,15 @@ PM2 stores the absolute path of the Node binary it was started with (see
 is not enough on its own.
 
 ```bash
-nvm install 26
+nvm install 26 --reinstall-packages-from=24   # nvm globals are per version: brings pm2 along
 nvm use 26
-node --version   # expect v26.x
+node --version   # expect v26.8 or newer
+pm2 update       # restart the PM2 daemon itself under Node 26
 ```
+
+If the box uses `pm2 startup` to bring PM2 back after a reboot, that hook
+still points at Node 24. Regenerate it once step 3 is done: `pm2 unstartup`,
+then `pm2 startup` (run the `sudo` command it prints), then `pm2 save`.
 
 ### 2. Pull, reinstall, build
 
@@ -37,9 +43,10 @@ npm run build
 
 ```bash
 pm2 delete skillnews
-IDENTIFY=... pm2 start lib/index.js --name skillnews --cron-restart "0 6,18 * * *"
+IDENTIFY=... pm2 start lib/index.js --name skillnews \
+  --interpreter "$(command -v node)" --cron-restart "0 6,18 * * *"
+pm2 describe skillnews   # interpreter must be .../v26.x/bin/node before saving
 pm2 save
-pm2 describe skillnews   # interpreter should now be .../v26.x/bin/node
 pm2 logs skillnews
 ```
 
