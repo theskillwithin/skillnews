@@ -1,5 +1,93 @@
 # Upgrading a running skillnews deployment
 
+## December 2026: Node.js 26
+
+This release upgrades Primate to 0.14 and rss-feed-emitter to 4.0, and
+requires **Node.js 26.8 or newer**. The database is unchanged.
+
+**Do the Node step before pulling.** `@primate/sqlite` 0.15+ calls
+`statement.close()` from `node:sqlite`, which Node 26 only has from 26.8 on.
+On older Node the bot crashes at startup with
+`this[#statement].close is not a function`, and PM2 will restart it straight
+into the same crash.
+
+These steps are for the nvm + PM2 setup production uses. With NodeSource
+and systemd instead, install with `setup_26.x` and update `ExecStart` as in
+the August section below, then `systemctl daemon-reload`.
+
+### 1. Install Node 26 and point PM2 at it
+
+PM2 stores the absolute path of the Node binary it was started with (see
+`interpreter` in `pm2 describe skillnews`), so installing a new Node with nvm
+is not enough on its own.
+
+```bash
+nvm install 26 --reinstall-packages-from=24   # nvm globals are per version: brings pm2 along
+nvm use 26
+node --version   # expect v26.8 or newer
+pm2 update       # restart the PM2 daemon itself under Node 26
+```
+
+### 2. Pull, reinstall, build
+
+```bash
+pm2 stop skillnews   # don't let a crash or cron restart run Node 24 against the new build
+cd ~/skillnews
+git pull
+npm ci
+npm run build
+```
+
+`npm ci` is needed this time: the dependency tree changed.
+
+### 3. Restart under the new Node
+
+```bash
+pm2 delete skillnews
+IDENTIFY=... pm2 start lib/index.js --name skillnews \
+  --interpreter "$(command -v node)" --cron-restart "0 6,18 * * *"
+pm2 describe skillnews   # interpreter must be .../v26.x/bin/node before saving
+pm2 save
+pm2 logs skillnews
+```
+
+`pm2 restart` alone keeps the old interpreter path. Re-creating the process
+also re-reads `IDENTIFY` from the environment, so make sure it is set (or
+start from your ecosystem file if you use one).
+
+### 4. Boot hook (only if you use `pm2 startup`)
+
+The systemd unit `pm2 startup` generated still points at Node 24. After step
+3's `pm2 save`, run `pm2 unstartup` and then `pm2 startup`, and run the `sudo`
+command each one prints. The first of those stops the PM2 service, and the bot
+with it, so bring it back and check:
+
+```bash
+sudo systemctl start pm2-$USER
+pm2 list   # skillnews should be online
+```
+
+### What else changed
+
+- Feed failures are now logged (`feed error: <reason>`) instead of being
+  silently dropped.
+- A feed the bot has no history for (a newly added feed, or after deleting
+  `db.data`) stays silent for its first one and a half refresh periods, not
+  just its first poll. Posts published in that window are recorded but not
+  announced.
+- Feeds are fetched with Node's built-in `fetch`. It ignores `HTTP_PROXY` /
+  `HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set, so set that if the box
+  reaches the internet through a proxy.
+- The bot exits with status 1 when the IRC connection is lost for good, so PM2
+  restarts it.
+
+To roll back, check out the previous commit, `nvm use 24`, `npm ci`,
+`npm run build`, and re-create the PM2 process under Node 24 the same way.
+
+---
+
+## August 2026: Primate 0.9, Node.js 24
+
 This release upgrades Primate from 0.3 to 0.9 and requires **Node.js 24**.
 Read the database note before restarting the bot.
 

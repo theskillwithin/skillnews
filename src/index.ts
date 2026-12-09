@@ -2,7 +2,6 @@ import store from "@primate/core/store";
 import sqlite from "@primate/sqlite";
 import c from "irc-colors";
 import IRC from "irc-framework";
-import type { EventEmitter } from "node:events";
 import { networkInterfaces } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import p from "pema";
@@ -136,14 +135,10 @@ const match_channels = (feed: Feed) =>
     .filter(([, feeds]) => feeds === "*" || (feeds as Feed[]).includes(feed))
     .map(([name]) => name);
 
-// rss-feed-emitter extends EventEmitter at runtime, but its generated typings
-// only declare `emit`, so widen the type to expose `on`.
-type Feeder = RSSFeedEmitter & EventEmitter;
-
 // The feeder belongs to one IRC connection. `registered` fires again after
 // every auto-reconnect, so without this each reconnect would start another set
 // of pollers on top of the ones still running.
-let feeder: Feeder | undefined;
+let feeder: RSSFeedEmitter | undefined;
 
 // Bumped on every disconnect, so a `registered` handler that is still waiting
 // to start the feeder can tell its connection has already gone.
@@ -186,19 +181,23 @@ const init_feeder = async (current: number) => {
     return;
   }
   stop_feeder();
-  const next = new RSSFeedEmitter() as Feeder;
+  const next = new RSSFeedEmitter();
   feeder = next;
+  const settling = new Set<string>();
 
   for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
     next.on(feed, async (item) => {
-      // Read before any await. A poll's items are emitted synchronously in
-      // one batch, so the microtask below flips `seeded` only after the
-      // whole backlog batch has been captured as unannounced.
+      // Read before any await, so every item of the first batch is captured
+      // as unannounced. That batch may not be the whole backlog, though:
+      // rss-feed-emitter 4 passes on the items of a fetch cut off mid-body as
+      // an ordinary poll (3.x reported it as an error and emitted nothing),
+      // so the rest would arrive next poll and be announced. A new feed
+      // therefore stays silent until its second poll has landed too. Posts
+      // published within that window are recorded but not announced.
       const announce = seeded.get(feed) === true;
-      if (!announce) {
-        queueMicrotask(() => {
-          seeded.set(feed, true);
-        });
+      if (!announce && !settling.has(feed)) {
+        settling.add(feed);
+        setTimeout(() => seeded.set(feed, true), refresh * 1.5).unref();
       }
       const channels = match_channels(feed as Feed);
 
@@ -224,8 +223,12 @@ const init_feeder = async (current: number) => {
     next.add({ url, refresh, eventName: feed });
   }
 
-  // Silent error handler to prevent crashes
-  next.on("error", () => {});
+  // A failing feed must not take the bot down. rss-feed-emitter 4 no longer
+  // logs these itself, so log here - otherwise a dead feed goes unnoticed.
+  next.on("error", (error: Error & { feed?: string }) => {
+    // The message already names the feed URL.
+    console.error(`feed error: ${error.message}`);
+  });
 };
 
 bot.on("registered", async () => {
