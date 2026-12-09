@@ -136,26 +136,53 @@ const match_channels = (feed: Feed) =>
     .filter(([, feeds]) => feeds === "*" || (feeds as Feed[]).includes(feed))
     .map(([name]) => name);
 
-const init_feeder = async () => {
-  // rss-feed-emitter extends EventEmitter at runtime, but its generated
-  // typings only declare `emit`, so widen the type to expose `on`.
-  const feeder = new RSSFeedEmitter() as RSSFeedEmitter & EventEmitter;
-  for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
-    // A feed with no stored items is new: record its existing backlog
-    // silently instead of announcing it. This is decided once, up front,
-    // rather than per item - the first poll emits every item at once, and a
-    // per-item check would only stay silent as long as every check happened
-    // to finish before the first insert.
-    let seeded = (await Item.count({ where: { feed } })) > 0;
+// rss-feed-emitter extends EventEmitter at runtime, but its generated typings
+// only declare `emit`, so widen the type to expose `on`.
+type Feeder = RSSFeedEmitter & EventEmitter;
 
-    feeder.on(feed, async (item) => {
+// The feeder belongs to one IRC connection. `registered` fires again after
+// every auto-reconnect, so without this each reconnect would start another set
+// of pollers on top of the ones still running.
+let feeder: Feeder | undefined;
+
+// Bumped on every disconnect, so a `registered` handler that is still waiting
+// to start the feeder can tell its connection has already gone.
+let connection = 0;
+
+const stop_feeder = () => {
+  feeder?.destroy();
+  feeder = undefined;
+};
+
+const init_feeder = async (current: number) => {
+  // A feed with no stored items is new: record its existing backlog silently
+  // instead of announcing it. This is decided once, up front, rather than per
+  // item - the first poll emits every item at once, and a per-item check would
+  // only stay silent as long as every check happened to finish before the
+  // first insert.
+  const seeded = new Map<string, boolean>();
+  for (const feed of Object.keys(config.feeds)) {
+    seeded.set(feed, (await Item.count({ where: { feed } })) > 0);
+  }
+
+  // Everything from here on is synchronous, so the connection cannot drop
+  // between this check and the feeder being recorded.
+  if (current !== connection) {
+    return;
+  }
+  stop_feeder();
+  const next = new RSSFeedEmitter() as Feeder;
+  feeder = next;
+
+  for (const [feed, { url, refresh }] of Object.entries(config.feeds)) {
+    next.on(feed, async (item) => {
       // Read before any await. A poll's items are emitted synchronously in
       // one batch, so the microtask below flips `seeded` only after the
       // whole backlog batch has been captured as unannounced.
-      const announce = seeded;
-      if (!seeded) {
+      const announce = seeded.get(feed) === true;
+      if (!announce) {
         queueMicrotask(() => {
-          seeded = true;
+          seeded.set(feed, true);
         });
       }
       const channels = match_channels(feed as Feed);
@@ -174,14 +201,16 @@ const init_feeder = async () => {
         }
       }
     });
-    feeder.add({ url, refresh, eventName: feed });
+    next.add({ url, refresh, eventName: feed });
   }
 
   // Silent error handler to prevent crashes
-  feeder.on("error", () => {});
+  next.on("error", () => {});
 };
 
 bot.on("registered", async () => {
+  const current = connection;
+
   // SASL identifies us during CAP negotiation, before registration completes,
   // so the server already knows who we are by the time we get here and it is
   // safe to join immediately.
@@ -197,7 +226,15 @@ bot.on("registered", async () => {
   // Give the joins a moment to be acknowledged before the first feed poll can
   // try to post into them.
   await sleep(5000);
-  await init_feeder();
+  await init_feeder(current);
+});
+
+// Stop polling while disconnected rather than recording items as announced
+// when bot.say has nowhere to send them. The next `registered` starts a fresh
+// feeder, whose first poll catches up on anything published in between.
+bot.on("socket close", () => {
+  connection++;
+  stop_feeder();
 });
 
 // With sasl_disconnect_on_fail the client drops the connection rather than
