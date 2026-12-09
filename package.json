@@ -23,7 +23,7 @@
     "irc-colors": "^1.6.1",
     "irc-framework": "^4.14.0",
     "pema": "^0.9.1",
-    "rss-feed-emitter": "^3.2.4"
+    "rss-feed-emitter": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
