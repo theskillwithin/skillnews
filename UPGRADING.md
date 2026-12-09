@@ -24,10 +24,6 @@ node --version   # expect v26.8 or newer
 pm2 update       # restart the PM2 daemon itself under Node 26
 ```
 
-If the box uses `pm2 startup` to bring PM2 back after a reboot, that hook
-still points at Node 24. Regenerate it once step 3 is done: `pm2 unstartup`,
-then `pm2 startup` (run the `sudo` command it prints), then `pm2 save`.
-
 ### 2. Pull, reinstall, build
 
 ```bash
@@ -53,6 +49,18 @@ pm2 logs skillnews
 `pm2 restart` alone keeps the old interpreter path. Re-creating the process
 also re-reads `IDENTIFY` from the environment, so make sure it is set (or
 start from your ecosystem file if you use one).
+
+### 4. Boot hook (only if you use `pm2 startup`)
+
+The systemd unit `pm2 startup` generated still points at Node 24. After step
+3's `pm2 save`, run `pm2 unstartup` and then `pm2 startup`, and run the `sudo`
+command each one prints. The first of those stops the PM2 service, and the bot
+with it, so bring it back and check:
+
+```bash
+sudo systemctl start pm2-$USER
+pm2 list   # skillnews should be online
+```
 
 ### What else changed
 
