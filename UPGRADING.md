@@ -11,6 +11,10 @@ On older Node the bot crashes at startup with
 `this[#statement].close is not a function`, and PM2 will restart it straight
 into the same crash.
 
+These steps are for the nvm + PM2 setup production uses. With NodeSource
+and systemd instead, install with `setup_26.x` and update `ExecStart` as in
+the August section below, then `systemctl daemon-reload`.
+
 ### 1. Install Node 26 and point PM2 at it
 
 PM2 stores the absolute path of the Node binary it was started with (see
@@ -27,6 +31,7 @@ pm2 update       # restart the PM2 daemon itself under Node 26
 ### 2. Pull, reinstall, build
 
 ```bash
+pm2 stop skillnews   # don't let a crash or cron restart run Node 24 against the new build
 cd ~/skillnews
 git pull
 npm ci
@@ -64,8 +69,12 @@ pm2 list   # skillnews should be online
 
 ### What else changed
 
-- Feed failures are now logged (`feed error (<url>): <reason>`) instead of
-  being silently dropped.
+- Feed failures are now logged (`feed error: <reason>`) instead of being
+  silently dropped.
+- A feed the bot has no history for (a newly added feed, or after deleting
+  `db.data`) stays silent for its first one and a half refresh periods, not
+  just its first poll. Posts published in that window are recorded but not
+  announced.
 - Feeds are fetched with Node's built-in `fetch`. It ignores `HTTP_PROXY` /
   `HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set, so set that if the box
   reaches the internet through a proxy.
