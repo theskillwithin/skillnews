@@ -150,7 +150,22 @@ let feeder: Feeder | undefined;
 let connection = 0;
 
 const stop_feeder = () => {
-  feeder?.destroy();
+  if (feeder === undefined) {
+    return;
+  }
+  // destroy() only clears the poll intervals. A fetch already in flight still
+  // emits when it lands, so drop the item listeners too (keeping a no-op error
+  // listener, since an unhandled "error" event throws). It also leaves a
+  // per-feed reset timer running for a full refresh period - 24h for nextjs -
+  // which would keep the old emitter, and the process, alive.
+  feeder.destroy();
+  feeder.removeAllListeners();
+  feeder.on("error", () => {});
+  for (const { timeout } of Object.values(
+    feeder.emittedUrlsPerEvent as Record<string, { timeout: NodeJS.Timeout }>,
+  )) {
+    clearTimeout(timeout);
+  }
   feeder = undefined;
 };
 
@@ -190,6 +205,11 @@ const init_feeder = async (current: number) => {
       for (const channel of channels) {
         const found =
           (await Item.count({ where: { link: item.link, channel } })) > 0;
+        // The connection may have dropped while this handler was awaiting.
+        // Leave the item unrecorded so the next connection announces it.
+        if (feeder !== next) {
+          return;
+        }
         if (!found) {
           await Item.insert({ link: item.link, feed, channel });
           if (announce) {
@@ -235,6 +255,14 @@ bot.on("registered", async () => {
 bot.on("socket close", () => {
   connection++;
   stop_feeder();
+});
+
+// irc-framework has given up: retries exhausted, a drop within 5s of
+// registering, or a SASL failure. Exit non-zero so a supervisor restarts the
+// bot, rather than idling with no connection or exiting 0 as if it were done.
+bot.on("close", () => {
+  console.error("IRC connection closed and will not reconnect - exiting");
+  process.exit(1);
 });
 
 // With sasl_disconnect_on_fail the client drops the connection rather than
