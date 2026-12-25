@@ -18,11 +18,11 @@
     "verify-auth": "node verify-auth.js"
   },
   "dependencies": {
-    "@primate/core": "^0.14.3",
-    "@primate/sqlite": "^0.16.0",
+    "@primate/core": "^0.15.3",
+    "@primate/sqlite": "^0.17.1",
     "irc-colors": "^1.6.2",
     "irc-framework": "^4.14.0",
-    "pema": "^0.14.2",
+    "pema": "^0.15.1",
     "rss-feed-emitter": "^4.0.0"
   },
   "devDependencies": {
