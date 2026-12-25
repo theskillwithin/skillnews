@@ -1,5 +1,21 @@
 # Upgrading a running skillnews deployment
 
+## Late December 2026: Primate 0.15
+
+Dependency updates only: the database and the Node.js requirement (26.8 or
+newer) are unchanged. If the bot does not run on Node 26 yet, follow the
+"Node.js 26" section below instead; it installs this release too. Otherwise:
+
+```bash
+cd ~/skillnews
+git pull
+npm ci
+npm run build
+pm2 restart skillnews
+```
+
+---
+
 ## December 2026: Node.js 26
 
 This release upgrades Primate to 0.14 and rss-feed-emitter to 4.0, and
