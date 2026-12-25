@@ -1,5 +1,27 @@
 # Upgrading a running skillnews deployment
 
+## Late December 2026: Primate 0.15
+
+Dependency updates only: the database and the Node.js requirement (26.8 or
+newer) are unchanged. Check which Node the bot runs on with
+`pm2 describe skillnews` (see `interpreter`). If it is older than 26.8, follow
+the "Node.js 26" section below instead; it installs this release too.
+Otherwise:
+
+```bash
+pm2 stop skillnews   # don't let a crash or cron restart run a half-installed build
+cd ~/skillnews
+git pull
+npm ci
+npm run build
+pm2 restart skillnews
+```
+
+To roll back, `git checkout b412e90` and repeat the steps without `git pull`.
+Stay on Node 26: that release needs it too.
+
+---
+
 ## December 2026: Node.js 26
 
 This release upgrades Primate to 0.14 and rss-feed-emitter to 4.0, and
@@ -81,8 +103,8 @@ pm2 list   # skillnews should be online
 - The bot exits with status 1 when the IRC connection is lost for good, so PM2
   restarts it.
 
-To roll back, check out the previous commit, `nvm use 24`, `npm ci`,
-`npm run build`, and re-create the PM2 process under Node 24 the same way.
+To roll back to Node 24, `git checkout fb90db5` (the last commit that supports
+it), `nvm use 24`, `npm ci`, `npm run build`, and re-create the PM2 process under Node 24 the same way.
 
 ---
 
